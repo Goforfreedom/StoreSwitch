@@ -46,38 +46,36 @@ on probeSheet()
 	tell application "System Events" to tell process "App Store"
 		try
 			if (count of sheets of window 1) is 0 then return {false, false, 0, 0}
-			set useInner to false
-			try
-				if (count of text fields of (UI element 1 of sheet 1 of window 1)) > 0 then set useInner to true
-			end try
-			if useInner then
-				set cont to UI element 1 of sheet 1 of window 1
-			else
-				set cont to sheet 1 of window 1
-			end if
+			-- macOS 27.3 nests the sign-in controls three sheets deep, so
+			-- inspect the whole subtree instead of only the first level.
+			set els to entire contents of sheet 1 of window 1
 			set idIdx to 0
 			set secIdx to 0
 			set i to 0
-			repeat with tf in text fields of cont
+			repeat with el in els
 				set i to i + 1
-				-- AXSubrole is stable across locales. The description is localized
-				-- (for example, Chinese App Store reports “安全文本栏”).
-				set isSecureField to false
-				try
-					if (subrole of tf as text) is "AXSecureTextField" then set isSecureField to true
-				end try
-				if not isSecureField then
+				if (role of el) is "AXTextField" or (role of el) is "AXSecureTextField" then
+					set isSecureField to false
+					if (role of el) is "AXSecureTextField" then set isSecureField to true
 					try
-						if (description of tf as text) is "secure text field" then set isSecureField to true
+						if (subrole of el as text) is "AXSecureTextField" then set isSecureField to true
 					end try
-				end if
-				if isSecureField then
-					set secIdx to i
-				else
-					set idIdx to i
+					try
+						set d to description of el as text
+						if d contains "secure" or d contains "密码" then set isSecureField to true
+					end try
+					if isSecureField then
+						if secIdx is 0 then set secIdx to i
+					else if idIdx is 0 then
+						set idIdx to i
+					else if secIdx is 0 then
+						-- On macOS 27.3 the password field reports as a plain
+						-- AXTextField; it is the second text field in the sheet.
+						set secIdx to i
+					end if
 				end if
 			end repeat
-			return {true, useInner, idIdx, secIdx}
+			return {true, false, idIdx, secIdx}
 		on error
 			return {false, false, 0, 0}
 		end try
@@ -87,12 +85,7 @@ end probeSheet
 on typeInField(useInner, idx, txt, doSelectAll, shouldSubmit)
 	my ensureFront()
 	tell application "System Events" to tell process "App Store"
-		if useInner then
-			set cont to UI element 1 of sheet 1 of window 1
-		else
-			set cont to sheet 1 of window 1
-		end if
-		set tf to text field idx of cont
+		set tf to item idx of (entire contents of sheet 1 of window 1)
 		set focused of tf to true
 		delay 0.3
 		if doSelectAll then
@@ -102,11 +95,29 @@ on typeInField(useInner, idx, txt, doSelectAll, shouldSubmit)
 		keystroke txt
 		delay 0.3
 		if shouldSubmit then
-			key code 36
+			my clickSignInButton()
 			delay 0.3
 		end if
 	end tell
 end typeInField
+
+on clickSignInButton()
+	tell application "System Events" to tell process "App Store"
+		set els to entire contents of sheet 1 of window 1
+		repeat with el in els
+			if (role of el) is "AXButton" then
+				try
+					set t to title of el as text
+					if t is "登录" or t is "Sign In" then
+						click el
+						return
+					end if
+				end try
+			end if
+		end repeat
+		key code 36
+	end tell
+end clickSignInButton
 
 on run
 	tell application "App Store" to activate
